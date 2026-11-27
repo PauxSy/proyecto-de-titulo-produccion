@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { guardarRecetaIa, leerRecetaIa } from '../posicion'
 import { fetchConAuth } from '../sesion'
+import { formatearConEquivalente } from '../unidades'
 
 const CATEGORIAS = [
   'Repostería',
@@ -465,7 +466,7 @@ function ChefIaPanel() {
               {(ficha.ingredientes || []).map((ing) => (
                 <li key={ing.producto_id}>
                   <span>{ing.producto}</span>
-                  <span className="codigo">{ing.cantidad_requerida} {ing.unidad_medida}</span>
+                  <span className="codigo">{formatearConEquivalente(ing.cantidad_requerida, ing.unidad_medida, ing.producto)}</span>
                 </li>
               ))}
             </ul>

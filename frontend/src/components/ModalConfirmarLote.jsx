@@ -1,4 +1,5 @@
 import { useEffect } from 'react'
+import { formatearConEquivalente } from '../unidades'
 
 const textoStock = (valor) => {
   const n = Number(valor)
@@ -38,7 +39,7 @@ function ModalConfirmarLote({
     else onCancelar()
   }
 
-  const gramaje = unidad ? `${cantidad} ${unidad}` : cantidad
+  const total = unidad ? formatearConEquivalente(cantidad, unidad, productoNombre) : cantidad
 
   return (
     <div className="modal-overlay modal-confirmar-lote" onClick={cerrarSinGuardar}>
@@ -64,8 +65,8 @@ function ModalConfirmarLote({
         <div className="resumen-box">
           <p style={{ marginTop: 0 }}>
             ¿Están correctos los datos? Se ingresará el lote <strong>{numeroLote}</strong> del
-            producto <strong>{productoNombre}</strong>, con un gramaje de <strong>{gramaje}</strong>,
-            fecha de vencimiento <strong>{fechaVencimiento}</strong> y un total de <strong>{cantidad}</strong> unidades.
+            producto <strong>{productoNombre}</strong>, con un total de <strong>{total}</strong> y
+            fecha de vencimiento <strong>{fechaVencimiento}</strong>.
           </p>
           <p style={{ marginBottom: 0 }}>
             Stock global actual de <strong>{productoNombre}</strong>: <strong>{textoStock(stockAnterior)}</strong>

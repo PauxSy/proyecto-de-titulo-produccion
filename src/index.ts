@@ -243,7 +243,7 @@ const consultarEstadoStock = async (sql: any, soloAlertas: boolean, q = '') => {
   const result = await sql.query(
     `
       WITH base AS (
-        SELECT id, sku, codigo_de_barra::text AS codigo_de_barra, nombre, categoria, costo_unitario,
+        SELECT id, sku, codigo_de_barra::text AS codigo_de_barra, nombre, categoria, unidad_medida, costo_unitario,
                COALESCE(stock_actual, 0) AS stock_actual, stock_minimo, stock_maximo,
                stock_minimo + (stock_maximo - stock_minimo) * $1::numeric AS limite_advertencia_minimo,
                stock_maximo - (stock_maximo - stock_minimo) * $1::numeric AS limite_advertencia_maximo
@@ -266,7 +266,7 @@ const consultarEstadoStock = async (sql: any, soloAlertas: boolean, q = '') => {
                END AS umbral_afectado
         FROM base b
       )
-      SELECT c.id, c.sku, c.codigo_de_barra, c.nombre, c.categoria, c.costo_unitario, c.stock_actual, c.stock_minimo, c.stock_maximo,
+      SELECT c.id, c.sku, c.codigo_de_barra, c.nombre, c.categoria, c.unidad_medida, c.costo_unitario, c.stock_actual, c.stock_minimo, c.stock_maximo,
              c.diferencia_minimo, c.diferencia_maximo, c.estado,
              CASE c.estado WHEN 'Normal' THEN 'VERDE' WHEN 'Advertencia' THEN 'AMARILLO' ELSE 'ROJO' END AS nivel_alerta,
              c.umbral_afectado,
@@ -1041,7 +1041,7 @@ app.get('/inventario/lotes', consultaInventario, async (c) => {
     let producto = null;
     if (productoId !== null) {
       const productoResult = await sql.query(
-        `SELECT id, sku, codigo_de_barra::text AS codigo_de_barra, nombre, stock_actual FROM producto WHERE id = $1`,
+        `SELECT id, sku, codigo_de_barra::text AS codigo_de_barra, nombre, unidad_medida, stock_actual FROM producto WHERE id = $1`,
         [productoId]
       );
       if (productoResult.rowCount === 0) {
@@ -1058,6 +1058,7 @@ app.get('/inventario/lotes', consultaInventario, async (c) => {
         l.id_producto,
         p.sku,
         p.nombre AS producto,
+        p.unidad_medida,
         l.cantidad_inicial,
         l.cantidad_disponible,
         to_char(l.fecha_recepcion, 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS fecha_recepcion,
@@ -1398,7 +1399,7 @@ app.get('/inventario/insumos', soloChefOAdministrador, async (c) => {
     const sql = getDb(c.env.DATABASE_URL);
     const result = await sql.query(
       `
-        SELECT p.id, p.sku, p.codigo_de_barra::text AS codigo_de_barra, p.nombre, p.marca, p.categoria, p.stock_actual,
+        SELECT p.id, p.sku, p.codigo_de_barra::text AS codigo_de_barra, p.nombre, p.marca, p.categoria, p.unidad_medida, p.stock_actual,
                COALESCE((SELECT SUM(cantidad_disponible) FROM lote WHERE ${LOTES_FEFO_WHERE.replace('$1', 'p.id')}), 0) AS disponible_para_salida
         FROM producto p
         WHERE ${filtroBusquedaProducto('p', '$1', '$2')}
@@ -1591,7 +1592,7 @@ app.post('/comandas', soloChef, async (c) => {
     // 2. Sus ingredientes con la cantidad total requerida (ordenados por producto para bloquear siempre en el mismo orden)
     const ingredientesResult = await client.query(
       `
-        SELECT ir.id_producto, p.nombre AS producto, ir.unidad_medida,
+        SELECT ir.id_producto, p.nombre AS producto, ir.unidad_medida, p.unidad_medida AS unidad_producto,
                ir.cantidad_requerida, (ir.cantidad_requerida * $2) AS requerido
         FROM ingrediente_receta ir
         JOIN producto p ON p.id = ir.id_producto
@@ -1603,6 +1604,22 @@ app.post('/comandas', soloChef, async (c) => {
     if (ingredientesResult.rowCount === 0) {
       await client.query('ROLLBACK');
       return c.json({ success: false, error: 'La receta no tiene ingredientes asociados' }, 409);
+    }
+
+    // El stock está en la unidad del producto: si la receta usa otra, el descuento sería incorrecto (p. ej. un
+    // ingrediente en 'un' sobre un insumo en 'gr'). Se aborta antes de descontar nada.
+    const unidadesInconsistentes = ingredientesResult.rows
+      .filter((ing: any) => ing.unidad_medida !== ing.unidad_producto)
+      .map((ing: any) => ({ producto: ing.producto, unidad_receta: ing.unidad_medida, unidad_insumo: ing.unidad_producto }));
+    if (unidadesInconsistentes.length > 0) {
+      await client.query('ROLLBACK');
+      return c.json({
+        success: false,
+        error: 'La receta tiene ingredientes con una unidad distinta a la del insumo: '
+          + unidadesInconsistentes.map((u: any) => `${u.producto} (receta en ${u.unidad_receta}, insumo en ${u.unidad_insumo})`).join('; ')
+          + '. Corrige la receta o la unidad del insumo antes de registrar la comanda',
+        ingredientes: unidadesInconsistentes,
+      }, 409);
     }
 
     // 3. Bloquear los lotes FEFO de cada ingrediente y verificar que alcancen antes de descontar nada

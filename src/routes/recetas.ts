@@ -1,6 +1,7 @@
 import { Hono } from 'hono';
 import { getDb } from '../db';
 import { soloChefOAdministrador } from '../middlewares/auth';
+import { UNIDADES_ACEPTADAS, convertirAUnidadProducto, esUnidadAceptada } from '../unidades';
 
 type Env = {
   Bindings: { DATABASE_URL: string; JWT_SECRET: string };
@@ -13,7 +14,6 @@ type Env = {
 const recetas = new Hono<Env>();
 recetas.use('*', soloChefOAdministrador);
 
-const UNIDADES = ['gr', 'ml', 'un'];
 const REGEX_NOMBRE_PLATO = /^[\p{L}\p{N}\s'".,()&/-]{2,150}$/u;
 const REGEX_RUBRO = /^[\p{L}\p{N}\s'.,()&/-]{2,100}$/u;
 const LIMITES = { porcionesMaximo: 1000, ingredientesMaximo: 50, cantidadMaxima: 100000, busquedaMaxima: 100, instruccionesMinimo: 80, instruccionesMaximo: 2500, pasosMinimos: 4 };
@@ -49,8 +49,8 @@ const validarIngredientes = (valor: unknown): Ingrediente[] | string => {
         || cantidad_requerida <= 0 || cantidad_requerida > LIMITES.cantidadMaxima) {
       return `El ingrediente ${n}: cantidad_requerida debe ser un número mayor a 0 y hasta ${LIMITES.cantidadMaxima}`;
     }
-    if (typeof unidad_medida !== 'string' || !UNIDADES.includes(unidad_medida)) {
-      return `El ingrediente ${n}: unidad_medida debe ser una de: ${UNIDADES.join(', ')}`;
+    if (!esUnidadAceptada(unidad_medida)) {
+      return `El ingrediente ${n}: unidad_medida debe ser una de: ${UNIDADES_ACEPTADAS.join(', ')}`;
     }
     if (vistos.has(producto_id)) return `El producto ${producto_id} está repetido en los ingredientes`;
     vistos.add(producto_id);
@@ -99,11 +99,33 @@ const validarDatos = (body: Record<string, unknown>, obligatorios: boolean) => {
   return { datos };
 };
 
-const productosInexistentes = async (client: any, ingredientes: Ingrediente[]) => {
+// Comprueba que los productos existan y deja cada ingrediente en la unidad base de su producto (gr, ml o un):
+// 0,8 kg de un insumo en gr se guarda como 800 gr. Si las unidades no son compatibles devuelve el error.
+// Así la comanda siempre descuenta en la misma unidad en la que está el stock.
+const normalizarIngredientes = async (
+  client: any,
+  ingredientes: Ingrediente[]
+): Promise<{ lista: Ingrediente[] } | { error: string }> => {
   const ids = ingredientes.map((i) => i.producto_id);
-  const result = await client.query('SELECT id FROM producto WHERE id = ANY($1::int[])', [ids]);
-  const existentes = new Set(result.rows.map((r: { id: number }) => r.id));
-  return ids.filter((id) => !existentes.has(id));
+  const result = await client.query(
+    'SELECT id, nombre, unidad_medida FROM producto WHERE id = ANY($1::int[])',
+    [ids]
+  );
+  const productos = new Map<number, { nombre: string; unidad_medida: string }>(
+    result.rows.map((r: { id: number; nombre: string; unidad_medida: string }) => [r.id, r])
+  );
+
+  const faltantes = ids.filter((id) => !productos.has(id));
+  if (faltantes.length > 0) return { error: `Productos no encontrados: ${faltantes.join(', ')}` };
+
+  const lista: Ingrediente[] = [];
+  for (const ing of ingredientes) {
+    const producto = productos.get(ing.producto_id)!;
+    const convertido = convertirAUnidadProducto(ing.cantidad_requerida, ing.unidad_medida, producto.unidad_medida);
+    if ('error' in convertido) return { error: `${producto.nombre}: ${convertido.error}` };
+    lista.push({ producto_id: ing.producto_id, cantidad_requerida: convertido.cantidad, unidad_medida: producto.unidad_medida });
+  }
+  return { lista };
 };
 
 const insertarIngredientes = (client: any, recetaId: number, ingredientes: Ingrediente[]) =>
@@ -130,6 +152,7 @@ const obtenerFicha = async (db: any, id: number) => {
   const ingredientes = await db.query(
     `
       SELECT ir.id_producto AS producto_id, p.sku, p.nombre AS producto, ir.cantidad_requerida, ir.unidad_medida,
+             p.unidad_medida AS unidad_producto,
              p.stock_actual
       FROM ingrediente_receta ir
       JOIN producto p ON p.id = ir.id_producto
@@ -211,10 +234,10 @@ recetas.post('/', async (c) => {
   try {
     await client.query('BEGIN');
 
-    const faltantes = await productosInexistentes(client, ingredientes);
-    if (faltantes.length > 0) {
+    const normalizados = await normalizarIngredientes(client, ingredientes);
+    if ('error' in normalizados) {
       await client.query('ROLLBACK');
-      return c.json({ success: false, error: `Productos no encontrados: ${faltantes.join(', ')}` }, 400);
+      return c.json({ success: false, error: normalizados.error }, 400);
     }
 
     const creada = await client.query(
@@ -222,7 +245,7 @@ recetas.post('/', async (c) => {
       [datos!.nombre_plato, datos!.porciones, datos!.rubro, datos!.instrucciones]
     );
     const id = creada.rows[0].id;
-    await insertarIngredientes(client, id, ingredientes);
+    await insertarIngredientes(client, id, normalizados.lista);
     const ficha = await obtenerFicha(client, id);
 
     await client.query('COMMIT');
@@ -251,6 +274,7 @@ recetas.put('/:id', async (c) => {
     return c.json({ success: false, error: 'Debe enviar al menos un campo: nombre_plato, porciones, rubro, instrucciones o ingredientes' }, 400);
   }
 
+  let ingredientesNormalizados: Ingrediente[] = [];
   const client = await getDb(c.env.DATABASE_URL).connect();
   try {
     await client.query('BEGIN');
@@ -272,11 +296,12 @@ recetas.put('/:id', async (c) => {
           salidas_por_comanda: usos.rows[0].total,
         }, 409);
       }
-      const faltantes = await productosInexistentes(client, ingredientes);
-      if (faltantes.length > 0) {
+      const normalizados = await normalizarIngredientes(client, ingredientes);
+      if ('error' in normalizados) {
         await client.query('ROLLBACK');
-        return c.json({ success: false, error: `Productos no encontrados: ${faltantes.join(', ')}` }, 400);
+        return c.json({ success: false, error: normalizados.error }, 400);
       }
+      ingredientesNormalizados = normalizados.lista;
     }
 
     await client.query(
@@ -292,7 +317,7 @@ recetas.put('/:id', async (c) => {
     );
     if (cambiaIngredientes) {
       await client.query('DELETE FROM ingrediente_receta WHERE id_receta = $1', [id]);
-      await insertarIngredientes(client, id, ingredientes);
+      await insertarIngredientes(client, id, ingredientesNormalizados);
     }
     const ficha = await obtenerFicha(client, id);
 

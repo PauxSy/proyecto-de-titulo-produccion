@@ -3,6 +3,7 @@ import { fetchConAuth } from '../sesion'
 import { avisarInventarioActualizado } from '../inventario'
 import { esPosteriorAHoy, hoyLocal, minimoVencimiento, noEsPasada } from '../fechas'
 import { esNumeroLoteValido, MENSAJE_FORMATO_LOTE, normalizarNumeroLote, PREFIJO_LOTE } from '../numeroLote'
+import { aUnidadBase, contenidoPorEnvase, formatearCantidad, formatearConEquivalente, opcionesDeEntrada } from '../unidades'
 import CampoNumeroLote from './CampoNumeroLote'
 import ModalConfirmarLote from './ModalConfirmarLote'
 import '../App.css'
@@ -14,6 +15,7 @@ function RegistrarLoteModal({ productoInicial, onClose, onRegistrado }) {
   const [productoId, setProductoId] = useState(productoInicial?.id || '')
   const [numeroLote, setNumeroLote] = useState(PREFIJO_LOTE)
   const [cantidad, setCantidad] = useState('')
+  const [unidadEntrada, setUnidadEntrada] = useState('')
   const [costoUnitario, setCostoUnitario] = useState('')
   const [fechaIngreso, setFechaIngreso] = useState(hoyLocal)
   const [fechaVencimiento, setFechaVencimiento] = useState('')
@@ -47,6 +49,14 @@ function RegistrarLoteModal({ productoInicial, onClose, onRegistrado }) {
   }, [])
 
   const productoSeleccionado = productos.find((p) => String(p.id) === String(productoId))
+
+  // El stock se guarda en la unidad base del insumo (gr, ml o un). Para masa y volumen se puede escribir la
+  // cantidad en kg o l; aquí se convierte a la unidad base antes de validar y enviar.
+  const unidadBase = productoSeleccionado?.unidad_medida || productoInicial?.unidad_medida || ''
+  const nombreInsumo = productoSeleccionado?.nombre || productoInicial?.nombre || ''
+  const opcionesUnidad = unidadBase ? opcionesDeEntrada(unidadBase) : []
+  const opcionUnidad = opcionesUnidad.find((o) => o.valor === unidadEntrada) || opcionesUnidad[0]
+  const cantidadBase = cantidad !== '' && opcionUnidad ? aUnidadBase(cantidad, opcionUnidad.factor) : Number(cantidad)
 
   const fechaMinimaVencimiento = minimoVencimiento(fechaIngreso)
 
@@ -84,9 +94,8 @@ function RegistrarLoteModal({ productoInicial, onClose, onRegistrado }) {
       setError(MENSAJE_FORMATO_LOTE)
       return false
     }
-    const cantidadNum = Number(cantidad)
-    if (!Number.isFinite(cantidadNum) || cantidadNum <= 0) {
-      setError('La cantidad debe ser un número mayor a 0.')
+    if (!Number.isFinite(cantidadBase) || cantidadBase <= 0) {
+      setError(`La cantidad debe ser un número mayor a 0${unidadBase ? ` (mínimo 0,01 ${unidadBase})` : ''}.`)
       return false
     }
     if (!noEsPasada(fechaIngreso)) {
@@ -129,7 +138,7 @@ function RegistrarLoteModal({ productoInicial, onClose, onRegistrado }) {
         body: JSON.stringify({
           numero_lote: normalizarNumeroLote(numeroLote),
           producto_id: Number(productoId),
-          cantidad: Number(cantidad),
+          cantidad: cantidadBase,
           fecha_vencimiento: fechaVencimiento,
           ...(costoUnitario !== '' ? { costo_unitario: Number(costoUnitario) } : {}),
           ...(notas.trim() ? { notas: notas.trim() } : {}),
@@ -213,7 +222,11 @@ function RegistrarLoteModal({ productoInicial, onClose, onRegistrado }) {
         <form onSubmit={handleRevisar}>
           <div className="campo" style={{ marginBottom: '14px' }}>
             <label>Insumo / Producto *</label>
-            <select value={productoId} onChange={(e) => setProductoId(e.target.value)} className="campo-select">
+            <select
+              value={productoId}
+              onChange={(e) => { setProductoId(e.target.value); setUnidadEntrada('') }}
+              className="campo-select"
+            >
               <option value="">Selecciona un insumo...</option>
               {productos.map((p) => (
                 <option key={p.id} value={p.id}>
@@ -231,15 +244,41 @@ function RegistrarLoteModal({ productoInicial, onClose, onRegistrado }) {
 
           <div className="grid" style={{ marginBottom: '14px' }}>
             <div className="campo">
-              <label>Cantidad recibida {productoSeleccionado ? `(${productoSeleccionado.unidad || ''})` : ''} *</label>
-              <input
-                type="number"
-                min="0"
-                step="0.01"
-                value={cantidad}
-                onChange={(e) => setCantidad(e.target.value)}
-                placeholder="Ej. 15.0"
-              />
+              <label>Cantidad recibida *</label>
+              <div style={{ display: 'flex', gap: '8px' }}>
+                <input
+                  type="number"
+                  min="0"
+                  step="any"
+                  value={cantidad}
+                  onChange={(e) => setCantidad(e.target.value)}
+                  placeholder="Ej. 15.0"
+                  style={{ flex: 1, minWidth: 0 }}
+                />
+                {opcionesUnidad.length > 0 && (
+                  <select
+                    className="campo-select"
+                    style={{ width: 'auto' }}
+                    value={opcionUnidad?.valor}
+                    onChange={(e) => setUnidadEntrada(e.target.value)}
+                    aria-label="Unidad de la cantidad recibida"
+                  >
+                    {opcionesUnidad.map((o) => (
+                      <option key={o.valor} value={o.valor}>{o.etiqueta}</option>
+                    ))}
+                  </select>
+                )}
+              </div>
+              {unidadBase && cantidad !== '' && cantidadBase > 0 && (
+                <span className="hint">
+                  Se registrará como {formatearConEquivalente(cantidadBase, unidadBase, nombreInsumo)}.
+                </span>
+              )}
+              {unidadBase === 'un' && contenidoPorEnvase(nombreInsumo) && (
+                <span className="hint">
+                  Cada unidad de este insumo es {formatearCantidad(contenidoPorEnvase(nombreInsumo).cantidad, contenidoPorEnvase(nombreInsumo).unidad)}.
+                </span>
+              )}
             </div>
             <div className="campo">
               <label>Costo unitario ($) <span style={{ fontWeight: 400, color: '#9ca3af' }}>(Opcional)</span></label>
@@ -295,8 +334,8 @@ function RegistrarLoteModal({ productoInicial, onClose, onRegistrado }) {
           <ModalConfirmarLote
             numeroLote={normalizarNumeroLote(numeroLote)}
             productoNombre={productoSeleccionado?.nombre || productoInicial?.nombre}
-            cantidad={cantidad}
-            unidad={productoSeleccionado?.unidad_medida || productoSeleccionado?.unidad}
+            cantidad={cantidadBase}
+            unidad={unidadBase}
             fechaVencimiento={fechaVencimiento}
             costoUnitario={costoUnitario}
             notas={notas.trim()}

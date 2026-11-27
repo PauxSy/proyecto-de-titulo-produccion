@@ -1,8 +1,32 @@
 import { useCallback, useEffect, useState } from 'react'
 import { fetchConAuth } from '../sesion'
+import { aUnidadDelInsumo, equivalenteEnEnvases, etiquetaUnidad, formatearConEquivalente, unidadesParaEscribir } from '../unidades'
 import BuscadorInsumo from './BuscadorInsumo'
 
-const UNIDADES = ['gr', 'ml', 'un']
+// 'sueltas' = unidades sueltas de un insumo que viene en envase (p. ej. huevos de una caja de 30): se convierte a envases
+const UNIDADES = ['gr', 'ml', 'un', 'sueltas']
+
+// Lo escrito en la fila convertido a la unidad en que se guarda el insumo: 80 gr de "Harina 1kg" -> 0,08 un
+const convertirFila = (fila) => {
+  const unidadInsumo = fila.producto?.unidad_medida || fila.unidad
+  return { unidad: unidadInsumo, cantidad: aUnidadDelInsumo(fila.cantidad, fila.unidad, fila.producto?.nombre, unidadInsumo) }
+}
+
+// Texto bajo la cantidad: a cuántos envases equivale lo escrito, o cuánto equivale el envase
+const ayudaFila = (fila) => {
+  if (!fila.producto || fila.cantidad === '') return null
+  const unidadInsumo = fila.producto.unidad_medida || fila.unidad
+  if (fila.unidad !== unidadInsumo) {
+    const envases = aUnidadDelInsumo(fila.cantidad, fila.unidad, fila.producto.nombre, unidadInsumo)
+    if (envases === null || envases <= 0) {
+      const minimo = equivalenteEnEnvases(0.01, fila.producto.nombre)
+      return { error: true, texto: `Muy poco: el mínimo es 0,01 envase${minimo ? ` (${minimo})` : ''}.` }
+    }
+    return { texto: `= ${formatearConEquivalente(envases, unidadInsumo, fila.producto.nombre)}` }
+  }
+  const equivalente = unidadInsumo === 'un' ? equivalenteEnEnvases(fila.cantidad, fila.producto.nombre) : null
+  return equivalente ? { texto: `= ${equivalente}` } : null
+}
 
 const filaVacia = () => ({
   clave: crypto.randomUUID(),
@@ -91,7 +115,7 @@ function RecetasCocina() {
         salidas: ficha.salidas_por_comanda,
         filas: ficha.ingredientes.map((ing) => ({
           clave: crypto.randomUUID(),
-          producto: { id: ing.producto_id, sku: ing.sku, nombre: ing.producto },
+          producto: { id: ing.producto_id, sku: ing.sku, nombre: ing.producto, unidad_medida: ing.unidad_producto },
           cantidad: String(ing.cantidad_requerida),
           unidad: ing.unidad_medida,
         })),
@@ -138,7 +162,12 @@ function RecetasCocina() {
         return false
       }
       if (!UNIDADES.includes(fila.unidad)) {
-        setError('La unidad debe ser gr, ml o un.')
+        setError('La unidad debe ser gr, ml, un o unidades sueltas.')
+        return false
+      }
+      const convertida = convertirFila(fila)
+      if (convertida.cantidad === null || convertida.cantidad <= 0) {
+        setError(`${fila.producto.nombre}: la cantidad es demasiado pequeña. El mínimo es 0,01 envase.`)
         return false
       }
     }
@@ -158,11 +187,14 @@ function RecetasCocina() {
       instrucciones: form.instrucciones.trim(),
     }
     if (!form.usada) {
-      cuerpo.ingredientes = form.filas.map((fila) => ({
-        producto_id: fila.producto.id,
-        cantidad_requerida: Number(fila.cantidad),
-        unidad_medida: fila.unidad,
-      }))
+      cuerpo.ingredientes = form.filas.map((fila) => {
+        const convertida = convertirFila(fila)
+        return {
+          producto_id: fila.producto.id,
+          cantidad_requerida: convertida.cantidad,
+          unidad_medida: convertida.unidad,
+        }
+      })
     }
 
     setGuardando(true)
@@ -350,7 +382,13 @@ function RecetasCocina() {
                 <BuscadorInsumo
                   seleccionado={fila.producto}
                   bloqueado={form.usada}
-                  onSeleccionar={(producto) => actualizarFila(fila.clave, { producto })}
+                  onSeleccionar={(producto) => actualizarFila(fila.clave, {
+                    producto,
+                    // Se propone escribir en g o ml si el insumo trae su contenido en el nombre ("1kg" -> gr)
+                    ...(producto?.unidad_medida
+                      ? { unidad: unidadesParaEscribir(producto.nombre, producto.unidad_medida)[0] }
+                      : {}),
+                  })}
                   placeholder={`Insumo ${indice + 1}: nombre o código`}
                 />
               </div>
@@ -364,16 +402,21 @@ function RecetasCocina() {
                   placeholder="Cantidad"
                   onChange={(e) => actualizarFila(fila.clave, { cantidad: e.target.value })}
                 />
+                {ayudaFila(fila) && (
+                  <span className="hint" style={ayudaFila(fila).error ? { color: '#b91c1c' } : undefined}>
+                    {ayudaFila(fila).texto}
+                  </span>
+                )}
               </div>
               <div className="campo" style={{ width: 90 }}>
                 <select
                   className="campo-select"
                   value={fila.unidad}
-                  disabled={form.usada}
+                  disabled={form.usada || unidadesParaEscribir(fila.producto?.nombre, fila.producto?.unidad_medida).length === 1}
                   onChange={(e) => actualizarFila(fila.clave, { unidad: e.target.value })}
                 >
-                  {UNIDADES.map((unidad) => (
-                    <option key={unidad} value={unidad}>{unidad}</option>
+                  {unidadesParaEscribir(fila.producto?.nombre, fila.producto?.unidad_medida).map((unidad) => (
+                    <option key={unidad} value={unidad}>{etiquetaUnidad(unidad, fila.producto?.nombre, fila.producto?.unidad_medida)}</option>
                   ))}
                 </select>
               </div>
@@ -439,7 +482,7 @@ function RecetasCocina() {
               <ul className="receta-instrucciones">
                 {(vista.ingredientes || []).map((ing) => (
                   <li key={ing.producto_id}>
-                    {new Intl.NumberFormat('es-CL', { maximumFractionDigits: 2 }).format(Number(ing.cantidad_requerida))} {ing.unidad_medida} de {ing.producto}
+                    {formatearConEquivalente(ing.cantidad_requerida, ing.unidad_medida, ing.producto)} de {ing.producto}
                   </li>
                 ))}
               </ul>

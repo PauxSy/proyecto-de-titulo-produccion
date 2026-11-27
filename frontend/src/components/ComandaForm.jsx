@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { fetchConAuth } from '../sesion'
 import { avisarInventarioActualizado } from '../inventario'
+import { formatearConEquivalente } from '../unidades'
 
 function ComandaForm() {
   const [recetas, setRecetas] = useState([])
@@ -133,7 +134,7 @@ function ComandaForm() {
             {ficha.ingredientes.map((ing) => (
               <li key={ing.producto_id}>
                 <span>{ing.producto}</span>
-                <span className="codigo">{ing.cantidad_requerida} {ing.unidad_medida} por plato</span>
+                <span className="codigo">{formatearConEquivalente(ing.cantidad_requerida, ing.unidad_medida, ing.producto)} por plato</span>
               </li>
             ))}
           </ul>
@@ -150,11 +151,14 @@ function ComandaForm() {
           <strong>{resultado.receta.nombre_plato}</strong>: {resultado.cantidad_platos} plato(s). Stock descontado con FEFO.
           {resultado.consumo.map((item) => (
             <div key={item.producto} style={{ marginTop: 10 }}>
-              <div>{item.producto}: se usaron {item.requerido} {item.unidad_medida}. Stock actual {item.stock_actual}.</div>
+              <div>
+                {item.producto}: se usaron {formatearConEquivalente(item.requerido, item.unidad_medida, item.producto)}.
+                {' '}Stock actual {formatearConEquivalente(item.stock_actual, item.unidad_medida, item.producto)}.
+              </div>
               <ul className="lotes-fefo">
                 {item.lotes.map((lote) => (
                   <li key={lote.id}>
-                    Lote {lote.numero_lote} vence {lote.fecha_vencimiento}: descontado {lote.descontado}, restante {lote.restante}
+                    Lote {lote.numero_lote} vence {lote.fecha_vencimiento}: descontado {formatearConEquivalente(lote.descontado, item.unidad_medida, item.producto)}, restante {formatearConEquivalente(lote.restante, item.unidad_medida, item.producto)}
                   </li>
                 ))}
               </ul>

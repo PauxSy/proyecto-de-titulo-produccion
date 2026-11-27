@@ -4,6 +4,7 @@ import ConfirmarLoteForm from './ConfirmarLoteForm'
 import { puedeEditarUmbrales, puedeRegistrarLotes } from '../permisos'
 import { fetchConAuth } from '../sesion'
 import { EVENTO_INVENTARIO, INTERVALO_INVENTARIO_MS, horaLocal } from '../inventario'
+import { formatearCantidad } from '../unidades'
 import BotonesExportar from './BotonesExportar'
 import TarjetaResumen from './TarjetaResumen'
 import NuevoInsumoModal from './NuevoInsumoModal'
@@ -325,7 +326,7 @@ function StockTable({ usuario }) {
                         <div style={{ fontWeight: 600 }}>{p.nombre}</div>
                         <div className="codigo">{p.sku}</div>
                       </td>
-                      <td>{p.stock_actual}</td>
+                      <td>{formatearCantidad(p.stock_actual, p.unidad_medida)}</td>
                       <td>
                         <span className={`badge ${badge.clase}`}>
                           {badge.icono} {badge.texto}
@@ -346,7 +347,7 @@ function StockTable({ usuario }) {
                         )}
                       </td>
                       <td>
-                        <span className="umbral-min">{p.stock_minimo}</span> / <span className="umbral-max">{p.stock_maximo}</span>
+                        <span className="umbral-min">{formatearCantidad(p.stock_minimo, p.unidad_medida)}</span> / <span className="umbral-max">{formatearCantidad(p.stock_maximo, p.unidad_medida)}</span>
                       </td>
                       <td>
                         {verUmbrales && (

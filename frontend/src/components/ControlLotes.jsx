@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { fetchConAuth } from '../sesion'
 import { EVENTO_INVENTARIO, cortesVencimiento } from '../inventario'
 import { puedeRegistrarLotes, puedeRegistrarMerma } from '../permisos'
+import { formatearConEquivalente } from '../unidades'
 import MermaModal from './MermaModal'
 import AnularLoteModal from './AnularLoteModal'
 import EscanearCodigoModal from './EscanearCodigoModal'
@@ -18,8 +19,6 @@ const COLUMNAS = [
   { campo: 'cantidad_disponible', etiqueta: 'Stock disponible', derecha: true },
   { campo: null, etiqueta: 'Acciones', centro: true },
 ]
-
-const formatearCantidad = (valor) => Number(valor).toFixed(2)
 
 const IconoAlerta = () => (
   <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -168,9 +167,9 @@ function ControlLotes({ usuario }) {
 
   const alRegistrarMerma = (resultado) => {
     setMensajeExito(
-      `Merma registrada: ${formatearCantidad(resultado.merma.cantidad)} de ${resultado.lote.numero_lote} ` +
+      `Merma registrada: ${formatearConEquivalente(resultado.merma.cantidad, loteMerma?.unidad_medida, loteMerma?.producto)} de ${resultado.lote.numero_lote} ` +
         `por "${resultado.merma.motivo}", a nombre de ${resultado.registrado_por.nombre}. ` +
-        `Stock total del insumo: ${formatearCantidad(resultado.producto.stock_actual)}.`
+        `Stock total del insumo: ${formatearConEquivalente(resultado.producto.stock_actual, loteMerma?.unidad_medida, loteMerma?.producto)}.`
     )
     setLoteMerma(null)
     setRecarga((n) => n + 1)
@@ -277,8 +276,8 @@ function ControlLotes({ usuario }) {
         <div className={cuadra ? 'gl-verificacion gl-verificacion-ok' : 'gl-verificacion gl-verificacion-error'}>
           <span>
             Suma de los {lotes.length} lotes de <strong>{producto.nombre}</strong>:{' '}
-            <strong>{formatearCantidad(sumaLotes)}</strong> · Stock total del insumo:{' '}
-            <strong>{formatearCantidad(producto.stock_actual)}</strong>
+            <strong>{formatearConEquivalente(sumaLotes, producto.unidad_medida, producto.nombre)}</strong> · Stock total del insumo:{' '}
+            <strong>{formatearConEquivalente(producto.stock_actual, producto.unidad_medida, producto.nombre)}</strong>
           </span>
           <strong>{cuadra ? '✓ Coinciden' : '⚠ No coinciden'}</strong>
         </div>
@@ -342,8 +341,8 @@ function ControlLotes({ usuario }) {
                       {textoCaducidad(l)}
                     </span>
                   </td>
-                  <td className="gl-derecha gl-cantidad-inicial">{formatearCantidad(l.cantidad_inicial)}</td>
-                  <td className="gl-derecha gl-stock">{formatearCantidad(l.cantidad_disponible)}</td>
+                  <td className="gl-derecha gl-cantidad-inicial">{formatearConEquivalente(l.cantidad_inicial, l.unidad_medida, l.producto)}</td>
+                  <td className="gl-derecha gl-stock">{formatearConEquivalente(l.cantidad_disponible, l.unidad_medida, l.producto)}</td>
                   {(puedeCambiar || puedeMerma) && (
                     <td className="gl-centro">
                       <div className="gl-acciones">
